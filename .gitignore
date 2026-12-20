@@ -51,3 +51,7 @@ TODO-4.2.0.md
 STRUCTURED-EXAMS.md
 REVIEW-NOTES-4.2.0.md
 TODO-SINAVA-GIR.md
+
+# Archive → structured migration (local tools, data, reports; never commit)
+firebase/local-import/
+TODO-YENI-YAPI-GECIS.md
