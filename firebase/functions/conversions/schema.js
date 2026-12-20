@@ -95,6 +95,8 @@ export const LIMITS = Object.freeze({
   choiceLabel: 4,
   choiceText: 2000,
   figuresPerQuestion: 6,
+  /** A figure's SVG drawing (characters); a longer one is dropped and the figure falls back to the page crop. */
+  figureSvg: 60000,
   answerText: 4000,
   solutionSteps: 30,
   solutionStep: 2000,
@@ -533,7 +535,9 @@ export function normalizeLatex(text) {
 
 /**
  * The JSON schema both models are asked to fill (TODO-4.2.0 Ek B). Boxes are normalised to 0…1000 with a top-left
- * origin; `page` is 1-based over the exam's files in order (a PDF's pages continue the count).
+ * origin; `page` is 1-based over the exam's files in order (a PDF's pages continue the count). Each figure also carries
+ * `svg`, the model's own clean drawing of it (owner decision, 20 Dec 2026: figures are drawn, not cropped); the box is
+ * kept only as the fallback when the drawing is missing or cannot be rendered.
  */
 export const MODEL_OUTPUT_SCHEMA = Object.freeze({
   type: 'object',
@@ -556,8 +560,12 @@ export const MODEL_OUTPUT_SCHEMA = Object.freeze({
             type: 'array',
             items: {
               type: 'object',
-              required: ['page', 'box'],
-              properties: { page: { type: 'integer' }, box: { type: 'array', items: { type: 'number' } } },
+              required: ['page', 'box', 'svg'],
+              properties: {
+                page: { type: 'integer' },
+                box: { type: 'array', items: { type: 'number' } },
+                svg: { type: 'string' },
+              },
             },
           },
           answer: {
@@ -586,7 +594,7 @@ export const REVIEW_CONFIDENCE = 0.7;
  * Validates and normalises one model response against `MODEL_OUTPUT_SCHEMA` + `LIMITS`. Throws
  * `ConversionSchemaError` for a response that cannot become a draft (the job is retried / failed); trims and clamps
  * what can be repaired safely. Returns `{ questions, unreadable }` where each question is the draft shape minus the
- * figure storage paths (cropping happens after this, from `figureBoxes`).
+ * figure storage paths (drawing / cropping happens after this, from `figureBoxes`: `{ page, box, svg? }`).
  */
 export function validateModelOutput(output, { pageCount }) {
   if (!output || typeof output !== 'object' || !Array.isArray(output.questions)) {
@@ -698,7 +706,10 @@ function figureBox(figure, pageCount, where) {
   }
   const [x0, y0, x1, y1] = box.map((value) => Math.min(1000, Math.max(0, value)));
   if (x1 - x0 < 5 || y1 - y0 < 5) throw new ConversionSchemaError('bad-figure', `${where}: box is empty`);
-  return { page, box: [x0, y0, x1, y1] };
+  // The drawing is never cut (a truncated SVG cannot render): an over-long one is dropped and the crop is used.
+  const svg = typeof figure.svg === 'string' ? figure.svg.trim() : '';
+  const usableSvg = svg !== '' && svg.length <= LIMITS.figureSvg ? svg : undefined;
+  return { page, box: [x0, y0, x1, y1], ...(usableSvg ? { svg: usableSvg } : {}) };
 }
 
 function clampInt(value, min, max, fallback) {

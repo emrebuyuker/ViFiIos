@@ -182,6 +182,35 @@ describe('providers — request and response mapping', () => {
   });
 });
 
+describe('images — drawn figures', () => {
+  test('a plain SVG renders to a white-backed JPEG with its long edge at FIGURE_MAX', async () => {
+    const drawn = await images.renderFigureSvg(FIGURE_SVG);
+    assert.deepEqual([drawn.width, drawn.height], [images.FIGURE_MAX, images.FIGURE_MAX / 2]);
+    const meta = await sharp(drawn.bytes).metadata();
+    assert.equal(meta.format, 'jpeg');
+    assert.equal(meta.hasAlpha, false);
+  });
+
+  test('drawings that reach outside themselves or carry active content are refused', async () => {
+    const wrap = (body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${body}<path d="M0 0 H10"/></svg>`;
+    for (const bad of [
+      wrap('<image href="https://example.com/a.png" width="10" height="10"/>'),
+      wrap('<script>alert(1)</script>'),
+      wrap('<style>@import url(https://example.com/a.css);</style>'),
+      wrap('<rect width="5" height="5" fill="url(https://example.com/p)"/>'),
+      wrap('<a href="https://example.com"><rect width="5" height="5"/></a>'),
+      wrap('<rect width="5" height="5" onclick="x()"/>'),
+      wrap('<use href="#a"/>'),
+      '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>',
+      '<div>not svg</div>',
+    ]) {
+      assert.throws(() => images.sanitizeFigureSvg(bad), bad);
+    }
+    assert.ok(images.sanitizeFigureSvg(wrap('<defs><marker id="m"/></defs><path d="M0 0 H5" marker-end="url(#m)"/>')));
+    await assert.rejects(images.renderFigureSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>'), /blank/);
+  });
+});
+
 describe('images — figure geometry and PDF pages', () => {
   test('pixelRect pads, clamps and rejects empty boxes', () => {
     assert.deepEqual(images.pixelRect([100, 200, 500, 600], 1000, 2000, 0), { left: 100, top: 400, width: 400, height: 800 });
@@ -342,17 +371,31 @@ const question = (label, overrides = {}) => ({
   ...overrides,
 });
 
+/** The model's own drawing of a figure: a circuit-like line with a label (owner decision: figures are drawn). */
+const FIGURE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400"><rect width="800" height="400" fill="#fff"/>'
+  + '<path d="M40 200 H760 M400 60 V340" stroke="#000" stroke-width="3" fill="none"/>'
+  + '<text x="60" y="180" font-family="Helvetica, Arial, sans-serif" font-size="28">2 Ω</text></svg>';
+
 const GOOD_OUTPUT = {
   questions: [
     question('1'),
     question('2', {
-      figures: [{ page: 2, box: [400, 428, 600, 571] }],
+      figures: [{ page: 2, box: [400, 428, 600, 571], svg: FIGURE_SVG }],
       choices: [{ label: 'A', text: '1' }, { label: 'B', text: '2' }],
       answer: { text: '2', choice: 'B' },
       confidence: 0.4,
     }),
   ],
   unreadable: [{ page: 1, reason: 'Alt kısım bulanık' }],
+};
+
+/** GOOD_OUTPUT with the figure left undrawn (`svg` missing): the pipeline must fall back to cropping the page. */
+const UNDRAWN_OUTPUT = {
+  ...GOOD_OUTPUT,
+  questions: GOOD_OUTPUT.questions.map((entry) => ({
+    ...entry,
+    figures: entry.figures.map(({ page, box }) => ({ page, box })),
+  })),
 };
 
 /** A fake provider: records its inputs, answers with `outputs` in turn (an Error is thrown). */
@@ -406,7 +449,7 @@ const usageDoc = async (month = MONTH) => (await db.collection('aiUsage').doc(mo
 const figureNames = async (jobId) => (await bucket.getFiles({ prefix: `questionFigures/${jobId}/` }))[0].map((file) => file.name).sort();
 
 describe('processExamConversion — happy path', () => {
-  test('writes drafts, crops figures, records usage and the provider, marks ready and notifies', async () => {
+  test('writes drafts, draws figures, records usage and the provider, marks ready and notifies', async () => {
     const jobId = 'exam-uni__fak__bol__ders__2019-final';
     await seedJob(jobId);
     const { deps, fakes, notices, requested } = makeDeps();
@@ -463,6 +506,8 @@ describe('processExamConversion — happy path', () => {
     assert.ok(second.figures[0].width > 0 && second.figures[0].width <= images.FIGURE_MAX);
     assert.ok(second.figures[0].height > 0 && second.figures[0].height <= images.FIGURE_MAX);
 
+    // The model's drawing, not a crop of the page: the drawing's 2:1 shape at FIGURE_MAX.
+    assert.deepEqual([second.figures[0].width, second.figures[0].height], [images.FIGURE_MAX, images.FIGURE_MAX / 2]);
     const [figure] = await bucket.file(second.figures[0].storagePath).download();
     const meta = await sharp(figure).metadata();
     assert.equal(meta.format, 'jpeg');
@@ -677,7 +722,7 @@ describe('processExamConversion — regeneration and PDFs', () => {
     const jobId = 'exam-pdf';
     const storagePath = await upload('pdfs/exam-pdf.pdf', Buffer.from(fakePdf(2)), 'application/pdf');
     await seedJob(jobId, { kind: 'PDF', files: [{ storagePath, order: 0 }] });
-    const { deps, fakes } = makeDeps();
+    const { deps, fakes } = makeDeps({ outputs: [UNDRAWN_OUTPUT] });
     assert.equal((await pipeline.processExamConversionHandler(deps, { jobId })).outcome, 'ready');
     const [call] = fakes.gemini.calls;
     assert.equal(call.pageCount, 2);
@@ -697,6 +742,7 @@ describe('processExamConversion — regeneration and PDFs', () => {
     const rendered = [];
     const page = await pageImage();
     const { deps } = makeDeps({
+      outputs: [UNDRAWN_OUTPUT],
       pdf: { pageCount: async () => 2, renderPage: async (_bytes, pageIndex) => { rendered.push(pageIndex); return page; } },
     });
     assert.equal((await pipeline.processExamConversionHandler(deps, { jobId })).outcome, 'ready');
@@ -704,6 +750,7 @@ describe('processExamConversion — regeneration and PDFs', () => {
     const second = (await draftDocs(jobId))[1];
     assert.equal(second.pendingFigures, undefined);
     assert.equal(second.figures[0].storagePath, `questionFigures/${jobId}/002-1.jpg`);
+    assert.equal(second.needsReview, true, 'a cropped figure always needs review');
   });
 
   test('the live rasteriser (pdf.js) counts the pages exactly and the figure is cropped from the drawn page', async () => {
@@ -715,7 +762,7 @@ describe('processExamConversion — regeneration and PDFs', () => {
     assert.equal(await pdf.renderedPdfPageCount(bytes), 2);
     const storagePath = await upload('pdfs/exam-pdf-live.pdf', bytes, 'application/pdf');
     await seedJob(jobId, { kind: 'PDF', files: [{ storagePath, order: 0 }] });
-    const { deps, fakes } = makeDeps({ pdf: pdf.livePdf() });
+    const { deps, fakes } = makeDeps({ outputs: [UNDRAWN_OUTPUT], pdf: pdf.livePdf() });
     assert.equal((await pipeline.processExamConversionHandler(deps, { jobId })).outcome, 'ready');
     assert.equal(fakes.gemini.calls[0].pageCount, 2);
     assert.deepEqual(fakes.gemini.calls[0].files.map((file) => file.mimeType), ['application/pdf']);
@@ -736,6 +783,7 @@ describe('processExamConversion — regeneration and PDFs', () => {
     const storagePath = await upload('pdfs/exam-pdf-broken.pdf', Buffer.from(fakePdf(2)), 'application/pdf');
     await seedJob(jobId, { kind: 'PDF', files: [{ storagePath, order: 0 }] });
     const { deps, fakes } = makeDeps({
+      outputs: [UNDRAWN_OUTPUT],
       pdf: {
         pageCount: async () => { throw new Error('cannot open'); },
         renderPage: async () => { throw new Error('cannot draw'); },
@@ -747,6 +795,36 @@ describe('processExamConversion — regeneration and PDFs', () => {
     assert.deepEqual(second.figures, []);
     assert.deepEqual(second.pendingFigures, [{ index: 1, page: 2, box: [400, 428, 600, 571] }]);
     assert.equal(second.needsReview, true);
+  });
+
+  test('a drawn figure needs no page rendering: a PDF without a rasteriser still gets it, not pending', async () => {
+    const jobId = 'exam-pdf-drawn';
+    const storagePath = await upload('pdfs/exam-pdf-drawn.pdf', Buffer.from(fakePdf(2)), 'application/pdf');
+    await seedJob(jobId, { kind: 'PDF', files: [{ storagePath, order: 0 }] });
+    const { deps } = makeDeps();
+    assert.equal((await pipeline.processExamConversionHandler(deps, { jobId })).outcome, 'ready');
+    const second = (await draftDocs(jobId))[1];
+    assert.equal(second.pendingFigures, undefined);
+    assert.deepEqual(second.figures.map((figure) => figure.storagePath), [`questionFigures/${jobId}/002-1.jpg`]);
+  });
+
+  test('a refused drawing falls back to the page crop and the question needs review', async () => {
+    const jobId = 'exam-bad-drawing';
+    await seedJob(jobId);
+    const output = {
+      questions: [question('1', {
+        figures: [{ page: 2, box: [400, 428, 600, 571], svg: '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.com/x.png"/></svg>' }],
+      })],
+      unreadable: [],
+    };
+    const { deps } = makeDeps({ outputs: [output] });
+    assert.equal((await pipeline.processExamConversionHandler(deps, { jobId })).outcome, 'ready');
+    const [only] = await draftDocs(jobId);
+    assert.equal(only.figures.length, 1);
+    assert.equal(only.pendingFigures, undefined);
+    assert.equal(only.needsReview, true);
+    // A crop of the page box, not the 2:1 drawing.
+    assert.notDeepEqual([only.figures[0].width, only.figures[0].height], [images.FIGURE_MAX, images.FIGURE_MAX / 2]);
   });
 
   test('a figure on a page the exam does not have is rejected as invalid output', async () => {
@@ -773,7 +851,7 @@ describe('processExamConversion — one question (K8 draft, K15 published)', () 
   const NEW_TWO = {
     questions: [question('2', {
       text: 'Yeni soru 2: $x^3$ türevini alınız.',
-      figures: [{ page: 2, box: [400, 428, 600, 571] }],
+      figures: [{ page: 2, box: [400, 428, 600, 571], svg: FIGURE_SVG }],
       confidence: 0.95,
     })],
     unreadable: [],

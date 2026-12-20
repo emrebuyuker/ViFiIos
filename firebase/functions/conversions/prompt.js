@@ -6,7 +6,8 @@
 
 // 2 (20 Nov 2026): the LaTeX rule — only commands the apps' renderer (SwiftMath) typesets.
 // 3 (21 Nov 2026): "label" is the bare number, never "Soru 1)".
-export const PROMPT_VERSION = 3;
+// 4 (20 Dec 2026): every figure is redrawn as a clean SVG ("svg"); the box is only the fallback crop.
+export const PROMPT_VERSION = 4;
 
 /** The system / instruction text. Turkish rules are spelled out because the source exams are Turkish. */
 export const SYSTEM_PROMPT = `You convert scanned Turkish university exam papers into structured questions and solve them.
@@ -21,9 +22,18 @@ For every question on the paper, return one entry in "questions", in paper order
 - "speech": the same text as plain Turkish sentences a screen reader can read aloud — formulas spoken in words
   (e.g. "x kare artı 1"), no LaTeX, no Markdown.
 - "choices": for multiple choice only, [{"label": "A", "text": "…"}] in printed order; otherwise [].
-- "figures": every diagram, graph, circuit, table image or drawing the question needs, as {"page": n, "box": [x0, y0, x1, y1]}
-  with coordinates normalised to 0–1000 on that page, origin at the top-left. Box tightly around the figure only.
-  [] when there is none. Never describe a figure in text instead of boxing it.
+- "figures": every diagram, graph, circuit, table image or drawing the question needs, as
+  {"page": n, "box": [x0, y0, x1, y1], "svg": "<svg …>…</svg>"}; [] when there is none. Never describe a figure in
+  text instead of drawing it.
+  - "svg": YOUR OWN clean redrawing of the figure, as faithful to the original as possible: the same layout,
+    components, connections, axes, curves, arrows and their directions, labels and every printed value, in the same
+    positions. Do not add, remove, correct or simplify anything, and do not draw handwriting, answer marks, scores or
+    stains. One self-contained <svg> element with a viewBox (about 800–1200 units wide), white background, black
+    strokes (stroke-width 2–3), readable text (font-family Helvetica, Arial, sans-serif; font-size ≥ 18; Turkish
+    letters allowed). Only basic shapes, paths, text and groups: no <image>, <script>, <style>, <foreignObject>,
+    animation, external links, fonts or url() references. At most 60000 characters.
+  - "box": [x0, y0, x1, y1] around the figure on that page, normalised to 0–1000, origin at the top-left, tightly
+    around the figure only. Used only if the drawing cannot be shown.
 - "answer": {"text": the final answer (LaTeX allowed), "choice": the correct choice label for multiple choice,
   "speech": the answer read aloud in plain Turkish}.
 - "solution": the worked solution as short steps in Turkish (LaTeX allowed), each step one string.

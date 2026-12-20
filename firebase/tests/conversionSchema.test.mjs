@@ -11,6 +11,8 @@ import {
   PROVIDERS,
   canonicalExamTitle,
   LATEX_REPLACEMENTS,
+  LIMITS,
+  MODEL_OUTPUT_SCHEMA,
   catalogDisplayName,
   conversionJobId,
   figureStoragePath,
@@ -355,6 +357,16 @@ describe('conversion schema — model output validation', () => {
     fails(() => validateModelOutput({ questions: [question({ choices, answer: { text: '2', choice: 'E' } })], unreadable: [] }, { pageCount: 1 }), 'bad-answer');
   });
 
+  test('a figure keeps the drawing of the model; an over-long one is dropped (the crop is the fallback), never cut', () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 H10"/></svg>';
+    const drawn = validateModelOutput({ questions: [question({ figures: [{ page: 1, box: [0, 0, 500, 500], svg: ` ${svg} ` }] })], unreadable: [] }, { pageCount: 1 });
+    assert.deepEqual(drawn.questions[0].figureBoxes, [{ page: 1, box: [0, 0, 500, 500], svg }]);
+    const long = `<svg>${'x'.repeat(LIMITS.figureSvg)}</svg>`;
+    const dropped = validateModelOutput({ questions: [question({ figures: [{ page: 1, box: [0, 0, 500, 500], svg: long }] })], unreadable: [] }, { pageCount: 1 });
+    assert.deepEqual(dropped.questions[0].figureBoxes, [{ page: 1, box: [0, 0, 500, 500] }]);
+    assert.deepEqual(MODEL_OUTPUT_SCHEMA.properties.questions.items.properties.figures.items.required, ['page', 'box', 'svg']);
+  });
+
   test('figure boxes are clamped and must sit on an existing page', () => {
     const ok = validateModelOutput({ questions: [question({ figures: [{ page: 1, box: [-5, 10, 500, 1200] }] })], unreadable: [] }, { pageCount: 1 });
     assert.deepEqual(ok.questions[0].figureBoxes, [{ page: 1, box: [0, 10, 500, 1000] }]);
@@ -410,8 +422,8 @@ describe('conversion schema — shared pieces', () => {
   });
 
   test('the prompt is versioned and mentions every schema field', () => {
-    assert.equal(PROMPT_VERSION, 3);
-    for (const field of ['label', 'text', 'speech', 'choices', 'figures', 'answer', 'solution', 'topics', 'difficulty', 'confidence', 'unreadable']) {
+    assert.equal(PROMPT_VERSION, 4);
+    for (const field of ['label', 'text', 'speech', 'choices', 'figures', 'svg', 'box', 'answer', 'solution', 'topics', 'difficulty', 'confidence', 'unreadable']) {
       assert.ok(SYSTEM_PROMPT.includes(`"${field}"`), field);
     }
   });

@@ -1,5 +1,5 @@
 // The AI conversion pipeline (4.2.0 Faz 1A + Faz 2): one exam's files → the admin-picked model on Vertex AI →
-// validated draft questions with cropped figures under `examConversions/{jobId}/questions/{nnn}` → `ready` (+ an
+// validated draft questions with drawn figures under `examConversions/{jobId}/questions/{nnn}` → `ready` (+ an
 // admin notice). Also rewrites ONE question of a job on request (K8 draft, K15 published).
 //
 // `processExamConversionHandler` is the body of the Cloud Tasks queue function `processExamConversion` (index.js):
@@ -16,15 +16,16 @@
 // Whole-exam flow: claim the job in one transaction (only `queued` / `processing` with `model.provider`; the monthly
 // cap of usage.js checked against `aiUsage/{YYYY-MM}`; status → `processing`, `attempts` + 1, a lease) → download the
 // files → `provider.solveExam` → record the run's usage and cost (job + month, even when the answer is then rejected)
-// → `validateModelOutput` → crop figures into `questionFigures/{jobId}/{nnn}-{k}.jpg` → in ONE transaction, only
-// while the job is still `processing`: write the drafts (stale ones from an earlier run removed) + `ready` +
-// `readyAt` → `deps.notifyAdmins({ trigger: conversionReady, … })`. A job discarded (or published) meanwhile keeps
-// its drafts untouched.
+// → `validateModelOutput` → draw figures (the model's SVG; the page crop only as the fallback) into
+// `questionFigures/{jobId}/{nnn}-{k}.jpg` → in ONE transaction, only while the job is still `processing`: write the
+// drafts (stale ones from an earlier run removed) + `ready` + `readyAt` →
+// `deps.notifyAdmins({ trigger: conversionReady, … })`. A job discarded (or published) meanwhile keeps its drafts
+// untouched.
 //
 // Single-question flow: claim the draft (job must be `ready` for `draft`, `published` for `published`; the same
 // monthly cap; a lease on the draft, `regenerationLeaseUntil`) → the same files to the chosen provider with
 // `focus: { label, order }` (same SYSTEM_PROMPT and schema, plus an instruction naming the question) → usage recorded
-// like a normal run → validate → crop that question's figures → replace only that draft (one transaction, only while
+// like a normal run → validate → draw that question's figures → replace only that draft (one transaction, only while
 // the job is still in the expected status; `needsReviewCount` recomputed) → for `published`, `publishDraftQuestion`.
 // Job `status` and `attempts` are not touched. Over the cap the request is dropped (the admin gets the month's single
 // budget notice and can ask again next month); after its last attempt the draft keeps its content and gets
@@ -70,7 +71,7 @@ import {
   spentUsd,
   usageRef,
 } from './usage.js';
-import { cropFigure, normalizePageImage, pdfPageCount } from './images.js';
+import { cropFigure, normalizePageImage, pdfPageCount, renderFigureSvg } from './images.js';
 
 export const CONVERSIONS_COLLECTION = 'examConversions';
 export const DRAFTS_COLLECTION = 'questions';
@@ -305,9 +306,15 @@ async function buildDraft(deps, exam, jobId, question, order, { providerName, mo
   const figures = [];
   const pendingFigures = [];
   const paths = [];
+  let croppedFigures = 0;
   for (const [k, figure] of question.figureBoxes.entries()) {
     const index = k + 1;
-    const crop = await cropFor(exam, figure, { jobId, order, index });
+    // Drawn first (owner decision, 20 Dec 2026); the page crop is only the fallback, and it always needs review.
+    let crop = await drawFor(figure, { jobId, order, index });
+    if (!crop) {
+      crop = await cropFor(exam, figure, { jobId, order, index });
+      if (crop) croppedFigures += 1;
+    }
     if (!crop) {
       pendingFigures.push({ index, page: figure.page, box: figure.box });
       continue;
@@ -337,7 +344,7 @@ async function buildDraft(deps, exam, jobId, question, order, { providerName, mo
     difficulty: question.difficulty,
     hasFigure: question.hasFigure,
     confidence: question.confidence,
-    needsReview: question.needsReview || pendingFigures.length > 0,
+    needsReview: question.needsReview || pendingFigures.length > 0 || croppedFigures > 0,
     provider: providerName,
     modelId,
     promptVersion: PROMPT_VERSION,
@@ -414,6 +421,20 @@ async function countPdfPages(deps, bytes, storagePath) {
 }
 
 const isPdf = (bytes) => bytes.length >= 5 && bytes.subarray(0, 5).toString('latin1') === '%PDF-';
+
+/** The model's own drawing of the figure, rendered; null when it gave none or it cannot be rendered (→ crop). */
+async function drawFor(figure, where) {
+  if (!figure.svg) {
+    logger.warn('The model did not draw a figure; falling back to the crop', where);
+    return null;
+  }
+  try {
+    return await renderFigureSvg(figure.svg);
+  } catch (error) {
+    logger.warn('Could not render a drawn figure; falling back to the crop', { ...where, error: String(error) });
+    return null;
+  }
+}
 
 /** The cropped figure, or null when it cannot be cropped (no rasteriser or a failed render, bad box) — kept as pending. */
 async function cropFor(exam, figure, where) {
