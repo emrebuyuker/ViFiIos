@@ -85,4 +85,44 @@ struct QuestionContentViewTests {
             #expect(container.frame.height > 0)
         }
     }
+
+    private func labels(in view: UIView) -> [UILabel] {
+        if let label = view as? UILabel { return [label] }
+        return view.subviews.flatMap { labels(in: $0) }
+    }
+
+    @Test("The first layout keeps every line: a wrapped choice is never cut (KARAYOLU 2013 BÜTÜNLEME, 3)")
+    func firstLayoutKeepsEveryLine() {
+        let sample = question(
+            text: "80 km/sa hızla hareket eden bir otomobil önünde 50 km/sa hızla hareket eden bir kamyonu sollamaya "
+                + "başladığı anda karşı yönden 80 km/sa hızla bir aracın geldiğini fark etmiştir. Bu durumla ilgili "
+                + "olarak aşağıdakilerden hangisi doğrudur?",
+            choices: [
+                QuestionChoice(label: "A", text: "Sollama süresi 4.12 sn’dir."),
+                QuestionChoice(label: "B", text: "Araçlar arası ara mesafe toplamları 48 m’dir."),
+                QuestionChoice(label: "C", text: "Sollanma güvenle gerçekleşmez."),
+                QuestionChoice(label: "D", text: "Sollama mesafesi 194 m’dir."),
+                QuestionChoice(label: "E", text: "İkinci aracı sollama mesafesi 99 m’dir.")
+            ]
+        )
+
+        for width in stride(from: CGFloat(300), through: 420, by: 10) {
+            for label in labels(in: shielded(sample, revealed: false, width: width).content) {
+                let needed = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)).height
+                #expect(label.bounds.height >= needed - 0.1, "\(label.text ?? "") at \(width)")
+            }
+        }
+    }
+
+    @Test("Each figure is its own accessibility element between the question and the answer")
+    func figuresAreAccessible() throws {
+        let sample = try #require(MockExamQuestionReader.sampleQuestions(examId: "probe").first { !$0.figures.isEmpty })
+        let elements = try #require(shielded(sample, revealed: true).content.accessibilityElements as? [UIView])
+
+        #expect(elements.count == 2 + sample.figures.count)
+        let figure = try #require(elements[1] as? QuestionFigureView)
+        #expect(figure.accessibilityIdentifier == "questions.figure.\(sample.order).1")
+        #expect(figure.accessibilityTraits.contains(.image))
+        #expect(figure.accessibilityLabel == "Şekil 1")
+    }
 }

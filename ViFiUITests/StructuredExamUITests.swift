@@ -78,11 +78,51 @@ nonisolated final class StructuredExamUITests: XCTestCase {
     }
 
     @MainActor
+    func testFigureOpensFullScreenAndCloses() {
+        let app = launch()
+        open(Self.lesson + [Self.structuredExam], in: app)
+        openSampleFigure(in: app)
+
+        let close = element(app, "questions.figureViewer.close")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: Timeout.content))
+        XCTAssertTrue(element(app, "questions.card.3").exists)
+    }
+
+    @MainActor
     func testQuestionSurfaceIsVerifiedByTheShieldSelfTest() {
         let app = launch(selfTest: true)
         open(Self.lesson + [Self.structuredExam], in: app)
         XCTAssertTrue(element(app, "questions.card.1").waitForExistence(timeout: Timeout.content))
 
+        expectShieldVerified(in: app)
+    }
+
+    @MainActor
+    func testOpenedFigureIsVerifiedByTheShieldSelfTest() {
+        let app = launch(selfTest: true)
+        open(Self.lesson + [Self.structuredExam], in: app)
+        openSampleFigure(in: app)
+        expectShieldVerified(in: app)
+    }
+
+    // MARK: - Helpers
+
+    @MainActor
+    private func openSampleFigure(in app: XCUIApplication) {
+        XCTAssertTrue(element(app, "questions.card.1").waitForExistence(timeout: Timeout.content))
+        let figure = element(app, "questions.figure.3.1")
+        for _ in 0..<8 where !(figure.exists && figure.isHittable) { app.swipeUp() }
+        XCTAssertTrue(figure.waitForExistence(timeout: Timeout.content), "The sample figure did not appear")
+        figure.tap()
+        XCTAssertTrue(
+            element(app, "questions.figureViewer.close").waitForExistence(timeout: Timeout.content), "The figure did not open full screen"
+        )
+    }
+
+    /// Every shielded surface on screen publishes `verified`.
+    @MainActor
+    private func expectShieldVerified(in app: XCUIApplication) {
         let markers = app.descendants(matching: .any).matching(identifier: "exam.shield.selfTest")
         XCTAssertTrue(markers.firstMatch.waitForExistence(timeout: Timeout.content), "No shielded surface on screen")
         let deadline = Date.now.addingTimeInterval(Timeout.selfTest)
@@ -95,8 +135,6 @@ nonisolated final class StructuredExamUITests: XCTestCase {
         XCTAssertFalse(values.isEmpty, "No self-test outcome was published")
         XCTAssertTrue(values.allSatisfy { $0 == "verified" }, "Self-test outcomes \(values), expected all verified")
     }
-
-    // MARK: - Helpers
 
     @MainActor
     private func launch(selfTest: Bool = false, admin: Bool = false) -> XCUIApplication {

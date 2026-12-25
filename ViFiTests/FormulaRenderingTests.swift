@@ -94,6 +94,86 @@ struct FormulaRenderingTests {
         #expect(attachments(in: short).count == 1)
     }
 
+    private let body17 = FormulaText.Style(font: .systemFont(ofSize: 17), color: .label)
+
+    /// The paragraphs of `text`, as drawn.
+    private func paragraphs(_ text: String, lineWidth: CGFloat = 2000) -> [NSAttributedString] {
+        FormulaText.views(for: text, style: body17, lineWidth: lineWidth).compactMap { ($0 as? UILabel)?.attributedText }
+    }
+
+    private func isBold(_ text: NSAttributedString, at word: String) -> Bool {
+        let range = (text.string as NSString).range(of: word)
+        guard range.location != NSNotFound else { return false }
+        let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
+        return font?.fontDescriptor.symbolicTraits.contains(.traitBold) == true
+    }
+
+    @Test("Bold that wraps a formula is applied instead of printing its asterisks", arguments: [
+        "sızıntı miktarını **m$^3$** cinsinden bulunuz",
+        "sonuç **$P_{max} = 14.4$ t** olur",
+        "**Sonuç: $x = 1$ ve $y = 2$ bulunur.** Devam",
+        "**önce $$x = 1$$ sonra** düz"
+    ])
+    func boldAroundFormula(text: String) {
+        let drawn = paragraphs(text)
+        #expect(!drawn.isEmpty)
+        #expect(drawn.allSatisfy { !$0.string.contains("*") }, "\(drawn.map(\.string))")
+    }
+
+    @Test("Only the words inside the bold span are bold")
+    func boldSpanLimits() throws {
+        let drawn = try #require(paragraphs("sonuç **$P = 14.4$ ton** olur").first)
+        #expect(isBold(drawn, at: "ton"))
+        #expect(!isBold(drawn, at: "sonuç"))
+        #expect(!isBold(drawn, at: "olur"))
+    }
+
+    @Test("A lone asterisk between formulas stays text")
+    func loneAsterisk() throws {
+        let drawn = try #require(paragraphs("$a$ * $b$ çarpımı").first)
+        #expect(drawn.string.contains("*"))
+    }
+
+    @Test("A backtick used as an apostrophe stays text, also across a formula")
+    func strayBacktick() throws {
+        let drawn = try #require(paragraphs("Hidrojen $H_2O$`ya, karbon $CO_2$`e dönüşür").first)
+        #expect(drawn.string.filter { $0 == "`" }.count == 2)
+    }
+
+    @Test("A decimal comma is not spaced like a separator")
+    func decimalComma() {
+        func width(_ latex: String) -> CGFloat {
+            let label = MTMathUILabel()
+            label.fontSize = 17
+            label.latex = latex
+            #expect(label.error == nil, "\(latex)")
+            return label.intrinsicContentSize.width
+        }
+        let separator = width("4,39")
+        let decimal = width(FormulaText.typesettable("4{,}39"))
+        // A thin space (3/18 em) narrower; the two must differ only by it.
+        #expect(abs(separator - decimal - 17 * 3 / 18) < 0.5, "\(separator) \(decimal)")
+        #expect(FormulaText.typesettable("(1,2)") == "(1,2)", "a separator keeps its space")
+    }
+
+    @Test("Decimal commas typeset wherever they appear", arguments: [
+        "x^{0{,}5}", "\\frac{4{,}39}{2{,}1}", "\\mathrm{4{,}39}", "\\text{4{,}39 m}", "\\mathbf{4{,}39}", "4{,}x", "-1{,}5 + 2{,}5"
+    ])
+    func decimalCommaContexts(latex: String) {
+        let label = MTMathUILabel()
+        label.latex = FormulaText.typesettable(latex)
+        #expect(label.error == nil)
+        #expect(label.intrinsicContentSize.width > 0)
+    }
+
+    @Test("The lines of a wrapped display formula are spaced apart")
+    func wrappedDisplaySpacing() throws {
+        let formula = #"$$S = H_0 \frac{C_r}{1+e_0} \log \frac{\sigma_c}{\sigma_0} + H_0 \frac{C_c}{1+e_0} \log \frac{\sigma_0 + \Delta\sigma}{\sigma_c}$$"#
+        let drawn = try #require(paragraphs(formula, lineWidth: 250).first)
+        let paragraph = drawn.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        #expect((paragraph?.lineSpacing ?? 0) >= 5)
+    }
+
     @Test("Every piece of the sample formulas typesets on its own")
     func piecesTypeset() {
         let samples = [

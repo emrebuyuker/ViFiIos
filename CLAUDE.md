@@ -26,6 +26,14 @@
    kişisel e-posta adresleri, servis hesabı anahtarları ve `firebase/backups/` içeriği hiçbir dosyaya ve commit'e girmez.
 8. **Modeli işe göre seç.** Mekanik işler (test, doküman, tarama) için daha hafif modeller; güvenlik kuralları,
    eşzamanlılık, mimari ve canlı ortam işleri için Opus kullan.
+9. **Sınavları yeni yapıya hep Claude Code ile geçir, Vertex AI kullanma (sahip kararı, 24 Aralık 2026).** Kullanıcı sınav verdiğinde ya da
+   arşivden sınav geçirilecekse her seferinde şu sıra izlenir (araçlar ve talimatlar yerelde, git-dışı `firebase/local-import/`):
+   canlı arşivle karşılaştır, yalnız bizde olmayanı al → soruları yazar ajan yazar (`briefs/WRITER.md`; şekiller çizilir, kırpılmaz; okunmayan
+   veri uydurulmaz) → **ayrı** denetçi ajan her soruyu orijinal sayfayla karşılaştırır (`briefs/REVIEWER.md`, K-1) → `gate.sh` geçmeden yayın yok →
+   sunucunun kendi `publishExamConversionHandler` koduyla yayın (bildirim ve `aiUsage` yazımı engelli) → canlı doğrulama → `aiUsage`'ın değişmediği kontrol edilir →
+   sahibin kontrol listesi yazılır. `processExamConversion` kuyruğu, `convert-legacy-exams.mjs --apply` ve istek/toplu/yeniden üretme callable'ları bu iş için çalıştırılmaz.
+   **Kesin (sahip kararı, 25 Aralık 2026):** hiçbir sınav görsel ya da PDF sınavı olarak eklenmez; her sınav yeni yapıda (soru soru, `format: structured`) eklenir,
+   denetlenmeden yayınlanmaz. Yeni yapıya çevrilemeyen sınav (okunmuyor, eksik) hiç eklenmez, dosya olarak da konmaz.
 
 ---
 
@@ -45,7 +53,7 @@
 | **Giriş** | Firebase Phone Auth, yalnızca +90 → `AuthServicing`, `SessionStore`. Telefon doğrulaması reCAPTCHA Enterprise belirteci taşır (SMS Defense; bkz. *Firebase › SMS Defense*) |
 | **Güvenlik** | App Check (Release'te App Attest, desteklemeyen cihazda DeviceCheck; Debug ve simülatörde debug provider), `firebase/` altındaki kurallar |
 | **Ekran koruması** | Sınav pikseli çizen her UIKit yüzeyi `CaptureShieldedView` içinde (`CaptureShield` katman takası: ekran görüntüsü/kayıtta sayfa yerine "Sınav içeriği korumalıdır" kartı). Yedekler: kayıt/yansıtma örtüsü (`screenCaptureProtection()`, `CaptureCoverPolicy`), app switcher örtüsü (`appSwitcherCover()`). Uzaktan anahtar yok (16 Kasım 2026; `CaptureShieldSwitch` her zaman açık). Fail-open. **Cihazda doğrulanmadan "korunuyor" denmez** (ayrıntı: *Temel Kurallar › Ekran koruması*) |
-| **Yapılandırılmış sınavlar (4.2.0)** | Sınavı sayfa yerine **soru soru** gösterir: metin (Markdown + LaTeX, SwiftMath), şıklar, yapay zekânın orijinaline sadık **yeniden çizdiği** şekil (20 Aralık 2026'dan beri; öncesi kırpı), "Cevabı Göster" + adım adım çözüm + yapay zekâ notu. Sorular sunucuda yapay zekâyla (Vertex AI: **Claude Opus 5.5 veya Gemini Pro**, admin her işlemde seçer) üretilir; **iki onaylı** akış (1. onay coin + dönüştürme, 2. onay yayın); aylık **50 $** sınır. Sözleşme: `firebase/functions/conversions/schema.js` ↔ iOS `ExamQuestion` / `ExamConversion` + parser'lar; Android için yerel `STRUCTURED-EXAMS.md`. **Sunucu tarafı canlıda (20 Kasım 2026, sahip onayıyla):** kurallar, indeksler, 15 yeni Function + `processExamConversion` kuyruğu yayınlandı; Vertex AI hazır (API + Model Garden'da Claude + bütçe uyarısı). İstemci 4.2.0 henüz App Store'da değil; uçtan uca deneme sırada; 4.2.0 Android hazır olana kadar incelemeye gönderilmez (K16). Ayrıntı: *Temel Kurallar › Yapılandırılmış sınavlar (4.2.0)* |
+| **Yapılandırılmış sınavlar (4.2.0)** | Sınavı sayfa yerine **soru soru** gösterir: metin (Markdown + LaTeX, SwiftMath), şıklar, yapay zekânın orijinaline sadık **yeniden çizdiği** şekil (20 Aralık 2026'dan beri; öncesi kırpı), "Cevabı Göster" + adım adım çözüm + yapay zekâ notu. Sorular sunucuda yapay zekâyla (Vertex AI: **Claude Opus 5.5 veya Gemini Pro**, admin her işlemde seçer) üretilir; **iki onaylı** akış (1. onay coin + dönüştürme, 2. onay yayın); aylık **50 $** sınır. Sözleşme: `firebase/functions/conversions/schema.js` ↔ iOS `ExamQuestion` / `ExamConversion` + parser'lar; Android için yerel `STRUCTURED-EXAMS.md`. **Sunucu tarafı canlıda (20 Kasım 2026, sahip onayıyla):** kurallar, indeksler, 15 yeni Function + `processExamConversion` kuyruğu yayınlandı; Vertex AI hazır (API + Model Garden'da Claude + bütçe uyarısı). İstemci 4.2.0 iOS ve Android'de 24 Kasım 2026'da birlikte yayınlandı (K16). Ayrıntı: *Temel Kurallar › Yapılandırılmış sınavlar (4.2.0)* |
 | **Günlük** | OSLog: `Logger.archive`, `Logger.files`, `Logger.app` |
 | **Hedefler** | `ViFi` (uygulama), `ViFiNotificationService` (Notification Service Extension, uygulamaya gömülü; paylaşılan kod yalnızca `NotificationBadgeCounter.swift`), `ViFiTests`, `ViFiUITests` |
 | **Bağımlılık** | SwiftPM, Firebase 12 (`FirebaseFirestore`, `FirebaseDatabase`, `FirebaseAuth`, `FirebaseAppCheck`, `FirebaseAnalyticsCore`, `FirebaseStorage`, `FirebaseFunctions`, `FirebaseMessaging`) + **GoogleMaps / GooglePlaces 11.2.0** (yalnızca admin konum seçicisi) + **RecaptchaEnterprise 18.9.1** (telefon girişi SMS Defense; yalnızca `ViFi` hedefine bağlı, extension'a değil; `-ObjC` linker bayrağı şart) + **SwiftMath 1.7.3** (`exactVersion`; formül çizimi, yalnızca `ViFi` hedefine bağlı, extension'a değil). Cloud Functions: Node 22, `firebase-functions` v2 (+ bir adet v1 auth tetikleyicisi); 4.2.0 yapay zekâ hattı: `@anthropic-ai/vertex-sdk` (Claude), `@google/genai` (Gemini, `vertexai: true`), `sharp` (şekil çizimi: SVG → JPEG; yedek kırpma), `pdfjs-dist` + `@napi-rs/canvas` (PDF sayfası çizimi); kimlik Functions servis hesabıdır, API anahtarı yok |
@@ -96,7 +104,7 @@ ViFi-iOS/
 │   │   ├── Exam/             # Görsel (sayfalayıcı, yakınlaştırma) ve PDF görüntüleyiciler + ekran koruması
 │   │   │                     # (CaptureShield, CaptureShieldedView, CaptureShieldCrashGuard, ProtectedImageView, ScreenCaptureProtection)
 │   │   │   └── Questions/    # 4.2.0 soru ekranı: StructuredExamView/ViewModel (liste), QuestionCardView (yeniden kullanılabilir kart),
-│   │   │                     # QuestionContentView (kalkan içindeki UIKit içerik), FormulaText (SwiftMath + Markdown)
+│   │   │                     # QuestionContentView (kalkan içindeki UIKit içerik), FormulaText (SwiftMath + Markdown), QuestionFigureView/Viewer (şekil + tam ekran)
 │   │   ├── AddExam/          # Kullanıcı sınav ekleme: üniv/fakülte/bölüm bundled listeden (profilden ön-dolu) + ders (arşiv dersleri/serbest, LessonPicker) + sabit sınav-adı listesi + görsel/PDF yükleme + kademe-bazlı coin tahmini
 │   │   ├── Moderation/       # Admin paneli: bekleyen gönderimleri incele (dosya önizleme) + iki düğmeli 1. onay ("Onayla · Claude/Gemini ile ilerle": coin + dosya kopyası + dönüştürme) / Reddet;
 │   │   │                     # Gönderen (ad soyad, üniv., fakülte, bölüm): `SubmitterProfileReading` RTDB profilinden okur, uid başı önbellekli; telefon numarası modelde bile tutulmaz (KVKK)
@@ -239,7 +247,7 @@ ViFi-iOS/
 > **Durum:** kod `v-4.2.0` dalında; Firestore/Storage kuralları, indeksler, 13 callable + `processExamConversion` kuyruğu + `onExamDeleted` **canlıda (20 Kasım 2026, sahip onayıyla; canlıda 28 Function)**.
 > Vertex AI hazır (20 Kasım 2026, sahip onayıyla): API açık, Model Garden'da Claude Opus 5.5 etkin, Gemini 3.1 Pro Preview kullanılabilir,
 > `VERIFY` değerleri doğrulandı, bütçe uyarısı 3.000 TRY/ay. Sıra: 4.1.0 canlıda (onay 18 Kasım 2026) → kural + Function yayını (✅ 20 Kasım 2026) →
-> uçtan uca deneme (sıradaki). 4.2.0 Android hazır olana kadar incelemeye gönderilmez; iki platform aynı anda yayına alınır (K16).
+> uçtan uca deneme (sıradaki). 4.2.0 iki platformda 24 Kasım 2026'da birlikte yayınlandı (K16).
 
 - **Sözleşme tek yerde, üç yerde aynalanır.** Yetkili: `firebase/functions/conversions/schema.js`. iOS tarafı: `ExamQuestion`,
   `ExamConversion`, `ExamQuestionParser`, `ExamConversionParser`, `ExamTitleParser`. Alan, limit, durum ya da id biçimi değişirse
@@ -295,6 +303,11 @@ ViFi-iOS/
   (*Ekran koruması* yasakları aynen). Yeni bir soru yüzeyi → aynı kap + `CaptureShieldUITests` kapsamı.
   **Bilinçli istisna (sahip kararı, 21 Kasım 2026):** yalnız adminlerin açtığı taslak inceleme sayfası (`ConversionReviewView`, Moderasyon › Hazır sınavlar)
   taslak metnini kalkansız, ham LaTeX olarak gösterir; kullanıcıya görünen yeni yüzeylerde bu istisna yoktur.
+- **Şekle dokununca tam ekran (26 Aralık 2026).** `QuestionFigureView` (altında "Büyüt") → `QuestionFigureViewer`: `ZoomableImageView` ile, yani yine `CaptureShieldedView`
+  içinde. "Büyüt" yazısı şeklin üstüne konmaz (içeriği örtmesin), yalnız yüklenen şekil açılır. Kimlikler `questions.figure.<n>.<k>`, `questions.figureViewer.close`.
+- **Metin çizim kuralları (26 Aralık 2026).** Markdown bütün metin üzerinde ayrıştırılır, formüller yer tutucu harfle taşınır (`**m$^3$**` yıldız göstermesin); `{,}` ondalık virgüldür,
+  aralıksız çizilir (`FormulaText.typesettable`). Etiketlerin dikey sıkışma direnci `.required`, `QuestionContentView` alt kısıtı 999'dur: ilk ölçüm 1–2 puan kısa çıkabilir, fark
+  boşluktan düşer, yoksa çok satırlı etiket son satırını kaybeder.
 - **SwiftMath yalnızca kalkanın içinde ve sabit sürümde.** `MTMathUILabel` / `MTMathImage` yalnız `FormulaText` → `QuestionContentView` yoluyla kullanılır;
   `project.yml`'de `exactVersion: 1.7.3` (yerleşim değişimi yayınlanmış tüm soruları kaydırır; güncelleme `FormulaRenderingTests` + gerçek cihazda görsel
   kontrolle). SwiftMath'in çizemediği standart komutlar (`\varnothing`, `\dfrac`, `\operatorname`, `\bigl`…) **LaTeX uyumluluk tablosuyla** yazılır:

@@ -44,10 +44,10 @@ enum FormulaText {
             paragraph = NSMutableAttributedString()
         }
 
-        for run in MathTextTokenizer.tokenize(text) {
-            switch run {
+        for piece in pieces(of: text, style: style) {
+            switch piece {
             case let .text(string):
-                paragraph.append(markdown(string, style: style))
+                paragraph.append(string)
             case let .inlineMath(latex):
                 paragraph.append(inlineMath(latex, style: style, lineWidth: lineWidth))
             case let .displayMath(latex):
@@ -60,6 +60,62 @@ enum FormulaText {
     }
 
     // MARK: - Text
+
+    /// A run of `MathTextTokenizer` with its Markdown already styled.
+    private enum Piece {
+        case text(NSAttributedString)
+        case inlineMath(String)
+        case displayMath(String)
+    }
+
+    /// Stands for a formula while the Markdown around it is parsed (private use: a word character to Markdown).
+    private static let formulaPlaceholder: Character = "\u{E000}"
+
+    /// The styled runs of `text`. The Markdown is parsed over the whole text, each formula standing in as one
+    /// character, so emphasis that opens before a formula and closes after it (`**$m^3$**`) is applied, not printed.
+    private static func pieces(of text: String, style: Style) -> [Piece] {
+        let runs = MathTextTokenizer.tokenize(text.filter { $0 != formulaPlaceholder })
+        var source = ""
+        var formulas: [Piece] = []
+        for run in runs {
+            switch run {
+            case let .text(string):
+                // A lone backtick is a stray apostrophe ("$H_2$`ye"), not code that runs on past the formula.
+                let isUnpaired = !string.count(where: { $0 == "`" }).isMultiple(of: 2)
+                source += isUnpaired ? string.replacing("`", with: "\\`") : string
+            case let .inlineMath(latex):
+                source.append(formulaPlaceholder)
+                formulas.append(.inlineMath(latex))
+            case let .displayMath(latex):
+                source.append(formulaPlaceholder)
+                formulas.append(.displayMath(latex))
+            }
+        }
+
+        let styled = markdown(source, style: style)
+        let string = styled.string as NSString
+        var pieces: [Piece] = []
+        var start = 0
+        for formula in formulas {
+            let rest = NSRange(location: start, length: string.length - start)
+            let found = string.range(of: String(formulaPlaceholder), options: .literal, range: rest)
+            guard found.location != NSNotFound else {
+                // Markdown swallowed a formula (e.g. in a link target): style each run on its own instead.
+                return runs.map { run in
+                    switch run {
+                    case let .text(string): .text(markdown(string, style: style))
+                    case let .inlineMath(latex): .inlineMath(latex)
+                    case let .displayMath(latex): .displayMath(latex)
+                    }
+                }
+            }
+            pieces.append(.text(styled.attributedSubstring(from: NSRange(location: start, length: found.location - start))))
+            pieces.append(formula)
+            start = NSMaxRange(found)
+        }
+        pieces.append(.text(styled.attributedSubstring(from: NSRange(location: start, length: string.length - start))))
+        return pieces
+    }
 
     /// Inline Markdown (bold, italic, code) as an attributed string; unparsable Markdown stays plain text.
     static func markdown(_ string: String, style: Style) -> NSAttributedString {
@@ -115,10 +171,30 @@ enum FormulaText {
         label.lineBreakMode = .byWordWrapping
         label.attributedText = text
         label.isAccessibilityElement = false
+        // A label even a fraction of a point too short drops its last line, so text never gives up height.
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
         return label
     }
 
     // MARK: - Formulas
+
+    /// The command drawn for a decimal comma, registered with SwiftMath on first use.
+    private static let decimalComma: String = {
+        let name = "vifidecimalcomma"
+        guard let comma = MTMathAtomFactory.atom(forCharacter: ",") else { return "{,}" }
+        comma.type = .ordinary
+        MTMathAtomFactory.add(latexSymbol: name, value: comma)
+        return "\\" + name
+    }()
+
+    /// `latex` as SwiftMath needs it: compatible commands, and `{,}` (LaTeX's decimal comma) as an ordinary symbol.
+    /// SwiftMath ignores the braces and would space the comma like a separator ("4, 39").
+    static func typesettable(_ latex: String) -> String {
+        LatexCompatibility.normalize(latex).replacing(/\{,\}([A-Za-z]?)/) { match in
+            // A following letter would join the command's name.
+            match.output.1.isEmpty ? decimalComma : decimalComma + " " + match.output.1
+        }
+    }
 
     /// A typeset formula as a text attachment sitting on the baseline.
     private struct Typeset {
@@ -176,14 +252,13 @@ enum FormulaText {
 
     /// An inline formula flowing with the words; the formula's source when it cannot be typeset.
     private static func inlineMath(_ source: String, style: Style, lineWidth: CGFloat) -> NSAttributedString {
-        let latex = LatexCompatibility.normalize(source)
-        return wrappingMath(latex, mode: .text, fontSize: style.mathFontSize, style: style, lineWidth: lineWidth)
-            ?? NSAttributedString(string: "$\(latex)$", attributes: [.font: style.font, .foregroundColor: style.color])
+        wrappingMath(typesettable(source), mode: .text, fontSize: style.mathFontSize, style: style, lineWidth: lineWidth)
+            ?? NSAttributedString(string: "$\(source)$", attributes: [.font: style.font, .foregroundColor: style.color])
     }
 
     /// A display formula on its own line, centered; one wider than the line wraps (centered lines of pieces).
     private static func displayMath(_ source: String, style: Style, lineWidth: CGFloat) -> UIView {
-        let latex = LatexCompatibility.normalize(source)
+        let latex = typesettable(source)
         let fontSize = style.mathFontSize * 1.1
         let label = MTMathUILabel()
         label.labelMode = .display
@@ -192,7 +267,7 @@ enum FormulaText {
         label.latex = latex
         guard label.error == nil else {
             return Self.label(for: NSAttributedString(
-                string: "$$\(latex)$$", attributes: [.font: style.font, .foregroundColor: style.color]
+                string: "$$\(source)$$", attributes: [.font: style.font, .foregroundColor: style.color]
             ))
         }
         guard label.intrinsicContentSize.width > lineWidth,
@@ -201,6 +276,8 @@ enum FormulaText {
         let centered = NSMutableAttributedString(attributedString: wrapped)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
+        // The piece images are cropped to their ink; without a gap stacked fractions touch the next line.
+        paragraph.lineSpacing = fontSize * 0.4
         centered.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: centered.length))
         return Self.label(for: centered)
     }
@@ -217,6 +294,7 @@ final class DisplayMathView: UIScrollView {
         showsVerticalScrollIndicator = false
         alwaysBounceHorizontal = false
         isAccessibilityElement = false
+        setContentCompressionResistancePriority(.required, for: .vertical)
         addSubview(label)
     }
 

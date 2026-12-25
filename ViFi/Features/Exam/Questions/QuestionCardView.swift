@@ -4,8 +4,9 @@ import UIKit
 /// One question as a card: "1. Soru", the question content and the "Cevabı Göster" button (4.2.0).
 ///
 /// Reusable on purpose: the exam's question list uses it today and the future "Sınava gir" practice mode (ROADMAP
-/// #4) shows the same card one question at a time. It owns no state: the caller decides whether the answer is
-/// shown (`isAnswerRevealed`) and handles the button (`onToggleAnswer`).
+/// #4) shows the same card one question at a time. The caller decides whether the answer is shown
+/// (`isAnswerRevealed`) and handles the button (`onToggleAnswer`); the card itself only opens a tapped figure full
+/// screen (`QuestionFigureViewer`).
 ///
 /// The question, figures, choices and answer are drawn by `QuestionContentView` inside a `CaptureShieldedView`
 /// (see `QuestionContentRepresentable`); only the header and the button are SwiftUI. Do not put the card under
@@ -19,6 +20,7 @@ struct QuestionCardView: View {
     var onToggleAnswer: () -> Void
 
     @Environment(AppEnvironment.self) private var environment
+    @State private var openedFigure: OpenedFigure?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -33,7 +35,8 @@ struct QuestionCardView: View {
                 question: question,
                 isAnswerRevealed: isAnswerRevealed,
                 figureURLs: question.figures.map { environment.figureURL(for: $0) },
-                loader: environment.fileLoader
+                loader: environment.fileLoader,
+                onOpenFigure: { number, image in openedFigure = OpenedFigure(number: number, image: image) }
             )
 
             revealButton
@@ -46,6 +49,10 @@ struct QuestionCardView: View {
         .clipShape(cardShape)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("questions.card.\(question.order)")
+        .fullScreenCover(item: $openedFigure) { figure in
+            QuestionFigureViewer(figure: figure)
+                .environment(environment)
+        }
     }
 
     private var cardShape: RoundedRectangle {
@@ -82,6 +89,7 @@ struct QuestionContentRepresentable: UIViewRepresentable {
     let isAnswerRevealed: Bool
     let figureURLs: [URL?]
     let loader: any RemoteFileLoading
+    var onOpenFigure: ((Int, UIImage) -> Void)?
 
     func makeUIView(context: Context) -> CaptureShieldedView<QuestionContentView> {
         CaptureShieldedView(content: QuestionContentView())
@@ -89,6 +97,7 @@ struct QuestionContentRepresentable: UIViewRepresentable {
 
     func updateUIView(_ uiView: CaptureShieldedView<QuestionContentView>, context: Context) {
         // Mutate in place; replacing the content view would leave the new one unflagged.
+        uiView.content.onOpenFigure = onOpenFigure
         uiView.content.configure(
             question: question, isAnswerRevealed: isAnswerRevealed, figureURLs: figureURLs, loader: loader
         )

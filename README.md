@@ -355,9 +355,8 @@ tek tek ve "Cevabı Göster" ile açar. Orijinal dosyalar silinmez: yapılandır
 
 > [!IMPORTANT]
 > **Bu özelliğin sunucu tarafı canlıda (20 Kasım 2026).** `vifi-831a8`'de yeni Firestore/Storage kuralları, indeksler, 13 callable,
-> `processExamConversion` kuyruğu ve Vertex AI etkinleştirmesi proje sahibinin onayıyla yayınlandı; istemci 4.2.0 henüz App Store'da değil.
-> Sıra: uçtan uca deneme → Android ile aynı anda
-> sürüm. Yayın dışı kalan her şey yok sayılırsa uygulama bugünkü gibi çalışır (yapılandırılmış sınav yok, soru ekranı hiç açılmaz).
+> `processExamConversion` kuyruğu ve Vertex AI etkinleştirmesi proje sahibinin onayıyla yayınlandı; istemci 4.2.0 iOS ve Android'de
+> 24 Kasım 2026'da yayınlandı. Yayın dışı kalan her şey yok sayılırsa uygulama bugünkü gibi çalışır (yapılandırılmış sınav yok, soru ekranı hiç açılmaz).
 
 ```mermaid
 flowchart LR
@@ -427,7 +426,7 @@ ViFi-iOS/
 │   │   ├── Home/            # Ana sayfa, son görüntülenenler, Hakkında
 │   │   ├── Browse/          # Fakülte → sınav listeleri, breadcrumb
 │   │   └── Exam/            # Görsel ve PDF sınav görüntüleyicileri + ekran koruması (CaptureShield, CaptureShieldedView, kayıt / app switcher örtüleri)
-│   │       └── Questions/   # 4.2.0 soru ekranı: StructuredExamView, QuestionCardView, QuestionContentView (kalkan içi), FormulaText (SwiftMath)
+│   │       └── Questions/   # 4.2.0 soru ekranı: StructuredExamView, QuestionCardView, QuestionContentView (kalkan içi), FormulaText (SwiftMath), QuestionFigureViewer (tam ekran şekil)
 │   ├── Resources/           # Assets, Info.plist, GoogleService-Info.plist, turkish-universities/-faculties/-departments.json
 │   └── Preview Content/     # Önizleme ve örnek veri dosyaları (yalnızca geliştirme)
 ├── ViFiTests/               # Birim testleri
@@ -860,12 +859,38 @@ commit'lenmez; depo herkese açıktır.
 
 ## Sürüm Notları
 
+### 4.3.0
+
+Soru ekranında görünüm düzeltmeleri ve şekil büyütme.
+
+> **4.3.0 (14)**: hazırlanıyor, incelemeye gönderilmedi. Yalnız istemci değişikliği; yeni kural, Function ya da veri alanı gerektirmez.
+
+**Yeni**
+
+- Soru şeklini büyüt: şekle (ya da altındaki "Büyüt" yazısına) dokununca şekil tam ekran açılır, iki parmakla ya da çift dokunuşla yakınlaştırılır.
+  Bu ekran da sınav içeriği korumasının kapsamındadır; VoiceOver her şekli ayrı bir düğme olarak okur.
+
+**Düzeltilen**
+
+- Birden çok satıra yayılan soru, şık ve çözüm metinlerinin son satırı bazen görünmüyordu (cevap açılınca geri geliyordu).
+- Formül içeren kalın yazılar `**` işaretleriyle görünüyordu.
+- Formüllerdeki ondalık virgülden sonra boşluk kalıyordu ("4, 39" yerine "4,39").
+- Alt satıra geçen uzun formüllerde kesirler birbirine değiyordu.
+
+**App Store "Yenilikler" metni (taslak)**
+
+```
+• Soru şekillerini büyüt: şekle dokun, tam ekran aç ve yakınlaştır.
+• Bazı soru ve şıklarda son satırın görünmemesi düzeltildi.
+• Formüller ve kalın yazılar daha düzgün gösteriliyor.
+• Hata düzeltmeleri ve iyileştirmeler.
+```
+
 ### 4.2.0
 
 Sınavlar artık soru soru açılabiliyor.
 
-> **4.2.0 (13)**: sunucu tarafı 20 Kasım 2026'da canlıya alındı; iOS, Android 4.2.0 hazır olunca onunla aynı anda incelemeye gönderilir (K16).
-> Aşağıdaki notlar yayın metni taslağıdır; App Store "Yenilikler" metni bölümün sonunda.
+> **4.2.0 (13)**: sunucu tarafı 20 Kasım 2026'da canlıya alındı; iOS ve Android 4.2.0 24 Kasım 2026'da aynı anda yayınlandı (K16).
 
 **Yeni**
 
@@ -1032,7 +1057,7 @@ yanlış alt görünümüne gömülüydü. Yeni yapı gerçek cihazda doğruland
 
 > [!NOTE]
 > **4.2.0 yapılandırılmış sınavların sunucu tarafı canlıda (20 Kasım 2026).** Yeni Firestore/Storage kuralları, indeksler, 13 callable, `processExamConversion`
-> kuyruğu ve Vertex AI etkinleştirmesi yayınlandı; istemci henüz App Store'da değil ve 4.2.0 Android hazır olana kadar incelemeye gönderilmez. Yapay zekâ çıktısı her taslakta admin
+> kuyruğu ve Vertex AI etkinleştirmesi yayınlandı; istemci 4.2.0 iki platformda 24 Kasım 2026'da yayınlandı. Yapay zekâ çıktısı her taslakta admin
 > incelemesinden geçer ve yine de hata içerebilir; soru ekranında bu yüzden kısa bir not gösterilir. Sınav silme, yapılandırılmış verinin
 > (sorular, havuzlar, şekiller, iş) sunucuda temizliğine henüz bağlı değildir (açık iş).
 

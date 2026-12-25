@@ -274,8 +274,8 @@ extension View {
     }
 }
 
-private extension View {
-    /// The 44 pt icon of a round viewer control.
+extension View {
+    /// The 44 pt icon of a round viewer control. Shared by the exam viewers.
     func viewerControlLabel() -> some View {
         font(.body.weight(.semibold))
             .frame(width: 44, height: 44)

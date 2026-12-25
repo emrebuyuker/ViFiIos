@@ -9,7 +9,7 @@ import UIKit
 /// never replaced, or the new one would be unflagged.
 ///
 /// Accessibility: the question and the answer are two accessibility elements reading `speech` and
-/// `answer.speech ?? answer.text` instead of LaTeX.
+/// `answer.speech ?? answer.text` instead of LaTeX; each figure between them is a button that opens it full screen.
 final class QuestionContentView: UIView {
     private let root = UIStackView()
     private let questionStack = UIStackView()
@@ -30,6 +30,9 @@ final class QuestionContentView: UIView {
         /// The width the content was laid out for: a formula wider than its column wraps onto the next line.
         let width: CGFloat
     }
+
+    /// Called with the figure's 1-based number and its image when a loaded figure is tapped.
+    var onOpenFigure: ((Int, UIImage) -> Void)?
 
     private var applied: Applied?
     private var loader: (any RemoteFileLoading)?
@@ -52,9 +55,13 @@ final class QuestionContentView: UIView {
         )
         root.translatesAutoresizingMaskIntoConstraints = false
         addSubview(root)
+        // Baseline-aligned rows can measure a point short before their first layout. The bottom edge gives way then
+        // (into the bottom margin); a label squeezed instead would lose its last line.
+        let bottom = root.bottomAnchor.constraint(equalTo: bottomAnchor)
+        bottom.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
             root.topAnchor.constraint(equalTo: topAnchor),
-            root.bottomAnchor.constraint(equalTo: bottomAnchor),
+            bottom,
             root.leadingAnchor.constraint(equalTo: leadingAnchor),
             root.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
@@ -121,10 +128,10 @@ final class QuestionContentView: UIView {
             replaceContents(of: answerStack, with: answerViews(for: pending.question, style: style))
             answerStack.accessibilityIdentifier = "questions.answer.\(pending.question.order)"
             answerStack.accessibilityLabel = Self.answerSpeech(pending.question)
-            accessibilityElements = [questionStack, answerStack]
+            accessibilityElements = [questionStack] + figureViews + [answerStack]
         } else {
             replaceContents(of: answerStack, with: [])
-            accessibilityElements = [questionStack]
+            accessibilityElements = [questionStack] + figureViews
         }
         invalidateIntrinsicContentSize()
         setNeedsLayout()
@@ -143,10 +150,14 @@ final class QuestionContentView: UIView {
         figureURLs: [URL?], revealed: Bool
     ) -> [UIView] {
         var views = FormulaText.views(for: question.text, style: style, lineWidth: textWidth)
-        for (index, figure) in question.figures.enumerated() {
+        figureViews = question.figures.enumerated().map { index, figure in
             let url = index < figureURLs.count ? figureURLs[index] : nil
-            views.append(QuestionFigureView(figure: figure, url: url, loader: loader))
+            let view = QuestionFigureView(figure: figure, number: index + 1, url: url, loader: loader, hintFont: footnoteFont)
+            view.accessibilityIdentifier = "questions.figure.\(question.order).\(index + 1)"
+            view.onOpen = { [weak self] image in self?.onOpenFigure?(index + 1, image) }
+            return view
         }
+        views.append(contentsOf: figureViews)
         for choice in question.choices {
             let isCorrect = revealed && choice.label == question.answer.choice
             let marker = isCorrect ? "\(choice.label) ✓" : choice.label
@@ -170,11 +181,17 @@ final class QuestionContentView: UIView {
                 views.append(row(marker: "\(index + 1).", text: step, markerStyle: style, style: style))
             }
         }
-        let noteFont = UIFontMetrics(forTextStyle: .footnote)
-            .scaledFont(for: .systemFont(ofSize: 13), maximumPointSize: 24, compatibleWith: traitCollection)
-        let noteStyle = FormulaText.Style(font: noteFont, color: UIColor.secondaryLabel.resolvedColor(with: traitCollection))
+        let noteStyle = FormulaText.Style(font: footnoteFont, color: UIColor.secondaryLabel.resolvedColor(with: traitCollection))
         views.append(FormulaText.label(for: FormulaText.markdown(Self.aiNote, style: noteStyle)))
         return views
+    }
+
+    /// The figures of the current question, in order.
+    private var figureViews: [QuestionFigureView] = []
+
+    private var footnoteFont: UIFont {
+        UIFontMetrics(forTextStyle: .footnote)
+            .scaledFont(for: .systemFont(ofSize: 13), maximumPointSize: 24, compatibleWith: traitCollection)
     }
 
     /// The width a text block may use (`layoutWidth` minus the margins), set at the start of each rebuild.
@@ -266,105 +283,5 @@ final class QuestionContentView: UIView {
         return ceil(systemLayoutSizeFitting(
             target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         ).height)
-    }
-}
-
-/// A question figure, downloaded only once it reaches the screen (`didMoveToWindow`) through `RemoteFileLoader`.
-/// The placeholder keeps the figure's aspect ratio (or 3:2 when unknown), so the card does not jump on load.
-final class QuestionFigureView: UIView {
-    private let imageView = UIImageView()
-    private let spinner = UIActivityIndicatorView(style: .medium)
-    private let failureLabel = UILabel()
-    private let url: URL?
-    private let loader: any RemoteFileLoading
-    private var task: Task<Void, Never>?
-
-    init(figure: QuestionFigure, url: URL?, loader: any RemoteFileLoading) {
-        self.url = url
-        self.loader = loader
-        super.init(frame: .zero)
-        // Opaque white like the exam page it was cropped from.
-        backgroundColor = .white
-        isOpaque = true
-        layer.cornerRadius = 8
-        clipsToBounds = true
-        isAccessibilityElement = false
-
-        imageView.contentMode = .scaleAspectFit
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(imageView)
-        spinner.color = .darkGray
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(spinner)
-        failureLabel.text = String(localized: "Şekil yüklenemedi")
-        failureLabel.font = .preferredFont(forTextStyle: .footnote)
-        failureLabel.textColor = .darkGray
-        failureLabel.textAlignment = .center
-        failureLabel.numberOfLines = 0
-        failureLabel.isHidden = true
-        failureLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(failureLabel)
-
-        let ratio: CGFloat
-        if let width = figure.width, let height = figure.height, width > 0, height > 0 {
-            ratio = CGFloat(height) / CGFloat(width)
-        } else {
-            ratio = 2.0 / 3.0
-        }
-        let height = heightAnchor.constraint(equalTo: widthAnchor, multiplier: min(max(ratio, 0.1), 2))
-        height.priority = .required
-        NSLayoutConstraint.activate([
-            height,
-            imageView.topAnchor.constraint(equalTo: topAnchor),
-            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
-            failureLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            failureLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            failureLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    deinit {
-        task?.cancel()
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        guard window != nil, imageView.image == nil, task == nil else { return }
-        load()
-    }
-
-    private func load() {
-        guard let url else {
-            showFailure()
-            return
-        }
-        failureLabel.isHidden = true
-        spinner.startAnimating()
-        let loader = loader
-        task = Task { [weak self] in
-            let image = try? await loader.image(from: url, maxPixelSize: 1600)
-            guard !Task.isCancelled, let self else { return }
-            self.task = nil
-            self.spinner.stopAnimating()
-            if let image {
-                self.imageView.image = image
-            } else {
-                self.showFailure()
-            }
-        }
-    }
-
-    private func showFailure() {
-        spinner.stopAnimating()
-        failureLabel.isHidden = false
     }
 }
